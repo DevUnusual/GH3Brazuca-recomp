@@ -1,0 +1,13 @@
+# Game data and everything derived from it: never commit
+gh3/
+ps2recomp/
+mc0/
+mc1/
+*.iso
+
+# Local runtime files
+gs_vk_pipeline_cache.bin*
+*.log
+__pycache__/
+launcher/out/
+/GH3 Brazucas.exe
