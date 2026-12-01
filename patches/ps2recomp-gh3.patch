@@ -5893,6 +5893,35 @@ index 0000000..9a86724
 +        std::puts("SPU tests passed (12 scenarios)"); return 0; }
 +    catch (const std::exception &e) { std::fprintf(stderr, "SPU test failed: %s\n", e.what()); return 1; }
 +}
+diff --git a/ps2xRecomp/CMakeLists.txt b/ps2xRecomp/CMakeLists.txt
+index 857102a..330375a 100644
+--- a/ps2xRecomp/CMakeLists.txt
++++ b/ps2xRecomp/CMakeLists.txt
+@@ -21,6 +21,8 @@ FetchContent_Declare(
+     toml11
+     GIT_REPOSITORY https://github.com/ToruNiina/toml11.git
+     GIT_TAG v4.4.0
++    GIT_SHALLOW TRUE
++    GIT_SUBMODULES "" # its docs/test submodules are unused and exceed MAX_PATH in deep folders
+ )
+ FetchContent_MakeAvailable(toml11)
+ 
+@@ -28,6 +30,7 @@ FetchContent_Declare(
+     fmt
+     GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+     GIT_TAG 12.1.0
++    GIT_SHALLOW TRUE
+ )
+ FetchContent_MakeAvailable(fmt)
+  
+@@ -53,6 +56,7 @@ FetchContent_Declare(
+     rabbitizer
+     GIT_REPOSITORY https://github.com/Decompollaborate/rabbitizer.git
+     GIT_TAG 1.14.3
++    GIT_SHALLOW TRUE
+ )
+ FetchContent_MakeAvailable(rabbitizer)
+ 
 diff --git a/ps2xRecomp/src/lib/control_flow_emitter.cpp b/ps2xRecomp/src/lib/control_flow_emitter.cpp
 index 4bf8dc5..95f69d7 100644
 --- a/ps2xRecomp/src/lib/control_flow_emitter.cpp
@@ -5926,10 +5955,18 @@ index 4bf8dc5..95f69d7 100644
                  return "false";
              }
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 589d768..2c161a1 100644
+index 589d768..527810c 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -377,12 +377,17 @@ endfunction()
+@@ -79,6 +79,7 @@ else()
+         raylib
+         GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
+         GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
++        GIT_SHALLOW TRUE
+         GIT_PROGRESS TRUE
+     )
+     FetchContent_MakeAvailable(raylib)
+@@ -377,12 +378,17 @@ endfunction()
  
  add_library(ps2_runtime STATIC
      src/lib/game_overrides.cpp
@@ -5947,7 +5984,7 @@ index 589d768..2c161a1 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_pad.cpp
-@@ -393,6 +398,11 @@ add_library(ps2_runtime STATIC
+@@ -393,6 +399,11 @@ add_library(ps2_runtime STATIC
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
@@ -5959,7 +5996,7 @@ index 589d768..2c161a1 100644
      src/lib/games_database.cpp
  )
  
-@@ -507,6 +517,21 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -507,6 +518,56 @@ target_include_directories(ps2_runtime PUBLIC
  )
  
  target_link_libraries(ps2_runtime PUBLIC ps2_host_backend ffmpeg ps2_iop)
@@ -5969,19 +6006,54 @@ index 589d768..2c161a1 100644
 +    if(NOT PS2X_VULKAN_SDK AND EXISTS "C:/VulkanSDK/1.4.363.1")
 +        set(PS2X_VULKAN_SDK "C:/VulkanSDK/1.4.363.1")
 +    endif()
-+    if(PS2X_VULKAN_SDK AND EXISTS "${PS2X_VULKAN_SDK}/Include/vulkan/vulkan.h" AND EXISTS "${PS2X_VULKAN_SDK}/Lib/vulkan-1.lib")
++    if(NOT MINGW AND PS2X_VULKAN_SDK AND EXISTS "${PS2X_VULKAN_SDK}/Include/vulkan/vulkan.h" AND EXISTS "${PS2X_VULKAN_SDK}/Lib/vulkan-1.lib")
 +        message(STATUS "Enabling Vulkan GS backend using SDK: ${PS2X_VULKAN_SDK}")
 +        target_compile_definitions(ps2_runtime PRIVATE PS2X_HAS_VULKAN=1)
 +        target_include_directories(ps2_runtime PRIVATE "${PS2X_VULKAN_SDK}/Include")
 +        target_link_libraries(ps2_runtime PUBLIC "${PS2X_VULKAN_SDK}/Lib/vulkan-1.lib")
++    elseif(MINGW)
++        # No SDK: headers plus an import library built from the loader's .def; vulkan-1.dll comes with the GPU driver.
++        set(PS2X_VULKAN_TAG "vulkan-sdk-1.4.363.0")
++        FetchContent_Declare(vulkan_headers
++            URL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/${PS2X_VULKAN_TAG}.zip")
++        FetchContent_GetProperties(vulkan_headers)
++        if(NOT vulkan_headers_POPULATED)
++            FetchContent_Populate(vulkan_headers)
++        endif()
++        set(PS2X_VULKAN_DEF "${CMAKE_BINARY_DIR}/ThirdParty/vulkan-1.def")
++        if(NOT EXISTS "${PS2X_VULKAN_DEF}")
++            file(DOWNLOAD "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/${PS2X_VULKAN_TAG}/loader/vulkan-1.def"
++                "${PS2X_VULKAN_DEF}" STATUS PS2X_VULKAN_DEF_STATUS)
++            list(GET PS2X_VULKAN_DEF_STATUS 0 PS2X_VULKAN_DEF_CODE)
++            if(NOT PS2X_VULKAN_DEF_CODE EQUAL 0)
++                file(REMOVE "${PS2X_VULKAN_DEF}")
++                message(FATAL_ERROR "Could not download vulkan-1.def: ${PS2X_VULKAN_DEF_STATUS}")
++            endif()
++        endif()
++        set(PS2X_VULKAN_IMPLIB "${CMAKE_BINARY_DIR}/ThirdParty/libvulkan-1.a")
++        add_custom_command(OUTPUT "${PS2X_VULKAN_IMPLIB}"
++            COMMAND "${CMAKE_DLLTOOL}" -d "${PS2X_VULKAN_DEF}" -l "${PS2X_VULKAN_IMPLIB}" -m i386:x86-64
++            DEPENDS "${PS2X_VULKAN_DEF}")
++        add_custom_target(ps2x_vulkan_implib DEPENDS "${PS2X_VULKAN_IMPLIB}")
++        add_dependencies(ps2_runtime ps2x_vulkan_implib)
++        message(STATUS "Enabling Vulkan GS backend using Vulkan-Headers ${PS2X_VULKAN_TAG} (no SDK)")
++        target_compile_definitions(ps2_runtime PRIVATE PS2X_HAS_VULKAN=1)
++        target_include_directories(ps2_runtime PRIVATE "${vulkan_headers_SOURCE_DIR}/include")
++        target_link_libraries(ps2_runtime PUBLIC "${PS2X_VULKAN_IMPLIB}")
 +    else()
 +        message(STATUS "Vulkan SDK not found; GSVulkanBackend will compile as CPU fallback")
++    endif()
++    if(MINGW)
++        # MSVC gets these from #pragma comment(lib); link them explicitly here.
++        target_link_libraries(ps2_runtime PUBLIC dbghelp comdlg32)
++        # Same raylib/WinAPI CloseWindow and ShowCursor clash that MSVC handles with /FORCE:MULTIPLE.
++        target_link_options(ps2EntryRunner PRIVATE -static -Wl,--allow-multiple-definition)
 +    endif()
 +endif()
  target_link_libraries(ps2EntryRunner
      PRIVATE
      ps2_runtime
-@@ -572,6 +597,20 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebI
+@@ -572,6 +633,20 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebI
      endif()
  endif()
  
@@ -6002,6 +6074,22 @@ index 589d768..2c161a1 100644
  # Work around WinAPI vs raylib symbol clash for CloseWindow on x64
  if(MSVC)
      target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE")
+diff --git a/ps2xRuntime/cmake/ReleaseMode.cmake b/ps2xRuntime/cmake/ReleaseMode.cmake
+index 92ef0d5..f39bf56 100644
+--- a/ps2xRuntime/cmake/ReleaseMode.cmake
++++ b/ps2xRuntime/cmake/ReleaseMode.cmake
+@@ -32,6 +32,11 @@ function(EnableFastReleaseMode TargetName)
+                 >
+             )
+         endif()
++    elseif(MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++        # Same instruction set as /arch:AVX2. No -ffast-math: it assumes no NaN/Inf, unlike /fp:fast.
++        target_compile_options(${TargetName} PRIVATE
++            $<$<CONFIG:Release>:-O2 -mavx2 -mfma -fno-math-errno>
++        )
+     endif()
+ 
+     if(IPO_SUPPORTED)
 diff --git a/ps2xRuntime/include/ps2_debug_panel.h b/ps2xRuntime/include/ps2_debug_panel.h
 index b9933d5..4f8a892 100644
 --- a/ps2xRuntime/include/ps2_debug_panel.h
@@ -8211,10 +8299,10 @@ index 67c8184..6dd8312 100644
      void flushPipelines();
 diff --git a/ps2xRuntime/include/runtime/vu1_worker.h b/ps2xRuntime/include/runtime/vu1_worker.h
 new file mode 100644
-index 0000000..f7cb1e2
+index 0000000..15178e5
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/vu1_worker.h
-@@ -0,0 +1,436 @@
+@@ -0,0 +1,439 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -8501,6 +8589,9 @@ index 0000000..f7cb1e2
 +                    return; // quit with nothing queued
 +                std::function<void()> work = std::move(m_work);
 +                std::function<void()> onDone = std::move(m_onDone);
++                // A moved-from std::function is unspecified (libc++ keeps small ones): clear it or the batch reruns.
++                m_work = nullptr;
++                m_onDone = nullptr;
 +                lock.unlock();
 +                work();
 +                lock.lock();
@@ -16096,10 +16187,10 @@ index f0ad507..82ffe9c 100644
      return result;
 diff --git a/ps2xRuntime/src/lib/gs/gs_d3d11_backend.cpp b/ps2xRuntime/src/lib/gs/gs_d3d11_backend.cpp
 new file mode 100644
-index 0000000..d722ede
+index 0000000..497088c
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/gs/gs_d3d11_backend.cpp
-@@ -0,0 +1,1817 @@
+@@ -0,0 +1,1818 @@
 +#include "runtime/gs/gs_d3d11_backend.h"
 +
 +#include "runtime/gs/ps2_gs_common.h"
@@ -16112,6 +16203,7 @@ index 0000000..d722ede
 +#include <array>
 +#include <cmath>
 +#include <cstdio>
++#include <cstdlib>
 +#include <cstring>
 +#include <unordered_map>
 +#include <vector>
@@ -32097,10 +32189,10 @@ index 0000000..d78684c
 +} // namespace ps2launcher
 diff --git a/ps2xRuntime/src/lib/ps2_launcher_platform.cpp b/ps2xRuntime/src/lib/ps2_launcher_platform.cpp
 new file mode 100644
-index 0000000..8e81490
+index 0000000..7aa59fa
 --- /dev/null
 +++ b/ps2xRuntime/src/lib/ps2_launcher_platform.cpp
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,127 @@
 +#include "ps2_launcher_platform.h"
 +
 +#ifdef _WIN32
@@ -32114,6 +32206,9 @@ index 0000000..8e81490
 +#include <shellapi.h>
 +#include <commdlg.h>
 +#pragma comment(lib, "comdlg32.lib")
++#ifndef RRF_SUBKEY_WOW6464KEY
++#define RRF_SUBKEY_WOW6464KEY 0x00010000 // winreg.h value; missing from mingw-w64 headers
++#endif
 +#endif
 +
 +namespace ps2launcher::platform
@@ -45861,7 +45956,7 @@ index 563bcbd..dc2260a 100644
  #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
          // This hook is to prevent leak rlimgui deps to recompiler etc
 diff --git a/ps2xTest/CMakeLists.txt b/ps2xTest/CMakeLists.txt
-index 3eaa8b3..e2b5634 100644
+index 3eaa8b3..91c5915 100644
 --- a/ps2xTest/CMakeLists.txt
 +++ b/ps2xTest/CMakeLists.txt
 @@ -25,6 +25,7 @@ add_library(ps2_test_lib STATIC
@@ -45881,6 +45976,15 @@ index 3eaa8b3..e2b5634 100644
      src/ps2_iop_tests.cpp
      src/ps2_sif_rpc_tests.cpp
      src/ps2_sif_dma_tests.cpp
+@@ -91,7 +94,7 @@ target_link_libraries(ps2x_tests PRIVATE
+ if(MSVC)
+     target_link_options(ps2x_tests PRIVATE "/STACK:8388608")
+ elseif(MINGW)
+-    target_link_options(ps2x_tests PRIVATE "--stack,8388608")
++    target_link_options(ps2x_tests PRIVATE "-Wl,--stack,8388608")
+ endif()
+ 
+ if(COMMAND ps2x_stage_ffmpeg_runtime_dlls)
 diff --git a/ps2xTest/src/code_generator_tests.cpp b/ps2xTest/src/code_generator_tests.cpp
 index 463b6cf..e60d128 100644
 --- a/ps2xTest/src/code_generator_tests.cpp
@@ -50691,7 +50795,7 @@ index f1172e9..6999315 100644
      });
  }
 diff --git a/ps2xTest/src/ps2_memory_tests.cpp b/ps2xTest/src/ps2_memory_tests.cpp
-index 0b22fe0..0705676 100644
+index 0b22fe0..e9ac318 100644
 --- a/ps2xTest/src/ps2_memory_tests.cpp
 +++ b/ps2xTest/src/ps2_memory_tests.cpp
 @@ -1,6 +1,13 @@
@@ -50720,7 +50824,7 @@ index 0b22fe0..0705676 100644
  
  namespace
  {
-@@ -159,6 +171,329 @@ void register_ps2_memory_tests()
+@@ -159,6 +171,343 @@ void register_ps2_memory_tests()
  {
      MiniTest::Case("PS2Memory", [](TestCase &tc)
      {
@@ -50783,6 +50887,20 @@ index 0b22fe0..0705676 100644
 +            worker.join();
 +            t.IsTrue(ran != std::thread::id{} && ran != std::this_thread::get_id(), "work ran on another thread");
 +            t.IsTrue(!worker.busy(), "idle after join");
++        });
++
++        // libc++ leaves a moved-from small std::function non-empty; the worker then re-ran the batch forever.
++        tc.Run("vu1 worker runs a small batch exactly once", [](TestCase &t)
++        {
++            std::atomic<int> runs{0};
++            {
++                ps2x::Vu1Worker worker;
++                worker.submit([&runs]() { runs.fetch_add(1); });
++                worker.join();
++                std::this_thread::sleep_for(std::chrono::milliseconds(20));
++                t.Equals(runs.load(), 1, "batch ran once");
++            }
++            t.Equals(runs.load(), 1, "still once after the worker stops");
 +        });
 +
 +        tc.Run("vu1 worker submit waits for the previous batch", [](TestCase &t)
@@ -51050,7 +51168,7 @@ index 0b22fe0..0705676 100644
          tc.Run("uncached aliases map to same RDRAM bytes", [](TestCase &t)
          {
              PS2Memory mem;
-@@ -1370,6 +1705,257 @@ void register_ps2_memory_tests()
+@@ -1370,6 +1719,257 @@ void register_ps2_memory_tests()
              t.IsTrue(ct32Ok, "all CT32 pixels should survive a preceding paletted upload in the same GIF DMA chain");
          });
  
@@ -51308,7 +51426,7 @@ index 0b22fe0..0705676 100644
          tc.Run("VIF1 DMA DIRECT forwards payload to GIF callback and clears channel", [](TestCase &t)
          {
              PS2Memory mem;
-@@ -1498,6 +2084,34 @@ void register_ps2_memory_tests()
+@@ -1498,6 +2098,34 @@ void register_ps2_memory_tests()
                       "qwc-zero compact VIF1 chain should clear the STR bit after drain");
          });
  
@@ -51343,7 +51461,7 @@ index 0b22fe0..0705676 100644
          tc.Run("VIF1 DMA chain transfers REF tag high bytes when TTE is enabled", [](TestCase &t)
          {
              PS2Memory mem;
-@@ -1576,7 +2190,7 @@ void register_ps2_memory_tests()
+@@ -1576,7 +2204,7 @@ void register_ps2_memory_tests()
                       "tag high-half VIFcodes must stay hidden when CHCR.TTE is clear");
          });
  
@@ -51352,7 +51470,7 @@ index 0b22fe0..0705676 100644
          {
              PS2Memory mem;
              t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
-@@ -1619,7 +2233,10 @@ void register_ps2_memory_tests()
+@@ -1619,7 +2247,10 @@ void register_ps2_memory_tests()
  
              uint32_t dmaTagWord = 0u;
              std::memcpy(&dmaTagWord, rdram + kBaseAddr, sizeof(dmaTagWord));
@@ -51364,7 +51482,7 @@ index 0b22fe0..0705676 100644
  
              std::vector<std::vector<uint8_t>> captured;
              mem.setGifPacketCallback([&](const uint8_t *data, uint32_t sizeBytes)
-@@ -2244,5 +2861,202 @@ void register_ps2_memory_tests()
+@@ -2244,5 +2875,202 @@ void register_ps2_memory_tests()
              t.IsTrue(threwRead32, "unaligned read32 should throw");
              t.IsTrue(threwWrite64, "unaligned write64 should throw");
          });
@@ -53189,7 +53307,7 @@ index 7242e65..a4eb100 100644
              t.IsTrue(cyclesBeforeInit != 0u, "IOP cycle counter should advance before RPC initialization");
  
 diff --git a/ps2xTest/src/ps2_vu1_tests.cpp b/ps2xTest/src/ps2_vu1_tests.cpp
-index 0754b69..72ccdc3 100644
+index 0754b69..79df1c6 100644
 --- a/ps2xTest/src/ps2_vu1_tests.cpp
 +++ b/ps2xTest/src/ps2_vu1_tests.cpp
 @@ -1,10 +1,27 @@
@@ -53221,11 +53339,12 @@ index 0754b69..72ccdc3 100644
  #include <cmath>
  #include <cstdint>
  #include <cstring>
-@@ -13,6 +30,81 @@
+@@ -13,6 +30,82 @@
  
  namespace
  {
-+#if defined(_WIN32)
++// shortcut: needs MSVC SEH (__try); llvm-mingw does not catch hardware faults there, so the test is MSVC-only.
++#if defined(_MSC_VER)
 +    // Raises `code` and handles it here: a first-chance exception the process survives.
 +    bool raiseHandledException(DWORD code)
 +    {
@@ -53303,7 +53422,7 @@ index 0754b69..72ccdc3 100644
      constexpr uint32_t kVuUpperNop = 0x000002FFu;
  
      struct Vu1Fixture
-@@ -213,10 +305,232 @@ namespace
+@@ -213,10 +306,232 @@ namespace
      }
  }
  
@@ -53317,7 +53436,7 @@ index 0754b69..72ccdc3 100644
 +        // PS2RECOMP_VU_BENCH=<capture> is set: prints the execute time and writes
 +        // one hash per program (final state, VU data, XGKICK packets) to
 +        // PS2RECOMP_VU_BENCH_OUT, for comparing interpreter builds.
-+#if defined(_WIN32)
++#if defined(_MSC_VER)
 +        tc.Run("crash reporter logs a first-chance access violation, not a C++ exception", [](TestCase &t)
 +        {
 +            ps2x::hostprof::installCrashReporter();
@@ -53536,7 +53655,7 @@ index 0754b69..72ccdc3 100644
          tc.Run("upper ADD applies the destination mask", [](TestCase &t)
          {
              Vu1Fixture fx;
-@@ -1136,6 +1450,36 @@ void register_ps2_vu1_tests()
+@@ -1136,6 +1451,36 @@ void register_ps2_vu1_tests()
              t.Equals(vu1.state().vi[1], 2, "second execution should rebuild decode after the direct write");
          });
  
@@ -53573,7 +53692,7 @@ index 0754b69..72ccdc3 100644
          tc.Run("XGKICK sends a VU memory GIF packet through PATH1", [](TestCase &t)
          {
              PS2Memory mem;
-@@ -1712,5 +2056,196 @@ void register_ps2_vu1_tests()
+@@ -1712,5 +2057,196 @@ void register_ps2_vu1_tests()
              t.Equals(vu1.state().vi[1], 0,
                       "instruction following a reserved opcode must not execute");
          });

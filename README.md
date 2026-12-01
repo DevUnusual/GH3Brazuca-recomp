@@ -10,19 +10,24 @@ em 60 FPS com escala interna de 1x a 4x (Vulkan).
 ## Requisitos
 
 - Windows 10/11 x64
-- [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) com "Desenvolvimento para desktop com C++"
-- [CMake](https://cmake.org/), [Git](https://git-scm.com/), [Python 3](https://www.python.org/) e [7-Zip](https://www.7-zip.org/)
-  (`winget install Kitware.CMake Git.Git Python.Python.3.12 7zip.7zip`)
-- GPU com Vulkan
+- [Git](https://git-scm.com/), [Python 3](https://www.python.org/) e [7-Zip](https://www.7-zip.org/)
+  (`winget install Git.Git Python.Python.3.12 7zip.7zip`)
+- GPU com Vulkan (driver atualizado)
+- Compilador C++, CMake e Ninja: **não precisa instalar**. O `build.ps1` baixa versões portáteis fixadas (clang
+  [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), CMake e Ninja, conferidas por SHA256) para `toolchain/`: cerca de
+  250 MB de download e 500 MB em disco, sem instalador e sem permissão de administrador. Não precisa de Visual Studio
+  nem do Vulkan SDK: os headers do Vulkan são baixados pelo build e o jogo usa o `vulkan-1.dll` do driver da GPU.
+  Quem já compilou com o Visual Studio 2022 continua usando ele nessa pasta de build.
+
+Não quer instalar à mão? Dê dois cliques em `Instalar_Requisitos.bat` (opcional): ele roda o `winget` com tudo isso
+de uma vez. Depois, feche e abra o programa de novo para o Windows enxergar as ferramentas novas.
 
 ## Compilar e jogar
 
 1. Crie o launcher: dois cliques em **`Build_Launcher.bat`**, ou rode:
 
    ```powershell
-   cmake -S launcher -B launcher\out -G "Visual Studio 17 2022" -A x64
-   cmake --build launcher\out --config Release
-   Copy-Item "launcher\out\Release\GH3 Brazucas.exe" .
+   powershell -ExecutionPolicy Bypass -File build.ps1 -LauncherOnly
    ```
 
 2. Abra **`GH3 Brazucas.exe`**. Na primeira vez ele pede o seu `GH3 Brazucas 1.iso` e roda o `build.ps1` com ele

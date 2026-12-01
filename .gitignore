@@ -11,3 +11,4 @@ gs_vk_pipeline_cache.bin*
 __pycache__/
 launcher/out/
 /GH3 Brazucas.exe
+toolchain/
